@@ -7,13 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Changed
+## [1.5.0] - 2026-12-05
 
-- Show benchmark verdicts, missing measurements, and workflow timings in compact
-  PR comments. The complete evidence archive retains the detailed reports, metric
-  breakdowns, cache observations, and compilation times.
+### Added
+
 - Publish each comparison and its effective threshold in the backend summaries.
   Final workflow publishers can reuse the comment renderer across benchmark lanes.
+
+### Changed
+
+- Lead PR comments with the benchmark verdict or **Performance · No benchmarks selected**
+  for an empty selection. Show missing measurements, total runner time, and the slowest job.
+  Link to the complete evidence archive with detailed reports, per-metric comparisons,
+  cache observations, and compilation times.
 
 ## [1.4.1] - 2026-10-31
 
@@ -157,7 +163,8 @@ Rust PR Bench originated in
 [`terjekv/github-action-iai-callgrind`](https://github.com/terjekv/github-action-iai-callgrind).
 That repository retains the historical changelog and existing `v1`–`v3` compatibility releases.
 
-[Unreleased]: https://github.com/terjekv/rust-pr-bench/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/terjekv/rust-pr-bench/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/terjekv/rust-pr-bench/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/terjekv/rust-pr-bench/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/terjekv/rust-pr-bench/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/terjekv/rust-pr-bench/compare/v1.2.0...v1.3.0
