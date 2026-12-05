@@ -236,6 +236,27 @@ stage output is also included in the benchmark error diagnostics and report stag
 
 ## Outputs
 
+Both interfaces publish a compact PR comment with threshold verdicts, expandable
+base/head comparisons, and a **Complete evidence** link to the full report and
+build and cache observations. The footer links to the workflow and slowest job.
+Timings shown while the workflow is running are provisional. An explicitly empty
+plan (`benchmarks_json: '[]'` with `auto_discover: false`) displays
+**Performance · No benchmarks selected**. Missing selected measurements display
+**Performance · Results incomplete**. Existing comment modes and regression gates
+still apply.
+
+Callers that publish after a workflow finishes can reuse the same renderer.
+Run `python3 scripts/compact_report.py --final` with a JSON object on stdin.
+Supply the GitHub `run` and `jobs`, raw benchmark `results`, and one entry in
+`lanes` per report artifact. Each lane maps its `summary-<backend>.json`
+filenames to decoded objects. For older artifacts also supply the corresponding
+`report-<backend>.md` text. Set `expected` to an array of `[backend, benchmark_name]`
+pairs, an empty array for confirmed empty selection, or `null` for a missing plan.
+Optional `scope_states` maps caller-defined scopes to their outcomes (use
+`passed` for success). Optional `problems` lists unavailable evidence. The
+renderer returns JSON with `comment` and `problems`. Append the evidence upload’s
+artifact URL to the footer before publishing.
+
 Both interfaces expose:
 
 - `has_regressions`: at least one measurement exceeded its configured threshold, including an

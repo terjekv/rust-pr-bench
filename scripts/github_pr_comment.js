@@ -1,4 +1,6 @@
 const fs = require("fs");
+const path = require("node:path");
+const {execFileSync} = require("node:child_process");
 
 async function listIssueComments(github, context, issueNumber) {
   return github.paginate(github.rest.issues.listComments, {
@@ -158,13 +160,32 @@ async function upsertReport({
   primaryMarker,
   markers,
   deleteExtras,
+  evidenceUrl,
+  selectionPath,
 }) {
   const issueNumber = context.payload?.pull_request?.number;
   if (!issueNumber) {
     return;
   }
 
-  const report = fs.readFileSync(reportPath, "utf8");
+  let report;
+  if (evidenceUrl) {
+    let jobs = [];
+    try {
+      jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+        ...context.repo, run_id: context.runId, filter: "latest", per_page: 100,
+      });
+    } catch {
+      // Job metadata is optional for tokens with limited Actions access.
+    }
+    const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+    report = execFileSync("python3", [path.join(__dirname, "compact_report.py"), path.dirname(reportPath)], {
+      input: JSON.stringify({jobs, run_url: runUrl, evidence_url: evidenceUrl, selection_path: selectionPath}),
+      encoding: "utf8",
+    });
+  } else {
+    report = fs.readFileSync(reportPath, "utf8");
+  }
   const body = `${primaryMarker}\n${report}`;
   const comments = await listIssueComments(github, context, issueNumber);
   const matching = comments.filter(

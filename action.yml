@@ -184,6 +184,7 @@ runs:
       run: |
         ACTION_WORK_DIR="$(mktemp -d "${RUNNER_TEMP}/rust-pr-bench.XXXXXX")"
         echo "work_dir=$ACTION_WORK_DIR" >> "$GITHUB_OUTPUT"
+        echo "evidence_name=bench-report-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${ACTION_WORK_DIR##*/}" >> "$GITHUB_OUTPUT"
 
     - name: Load PR history and regression metadata
       if: github.event_name == 'pull_request' && inputs.compile_only != 'true'
@@ -319,7 +320,8 @@ runs:
         REPORT_PATH: ${{ steps.bench.outputs.report_path }}
       run: cat "$REPORT_PATH" >> "$GITHUB_STEP_SUMMARY"
 
-    - name: Update pull request report
+    - name: Upload complete PR evidence
+      id: evidence
       continue-on-error: true
       if: >-
         always() &&
@@ -328,10 +330,25 @@ runs:
         inputs.compile_only != 'true' &&
         inputs.comment_mode != 'never' &&
         (inputs.comment_mode == 'always' || steps.bench.outputs.has_regressions == 'true')
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: ${{ steps.paths.outputs.evidence_name }}
+        if-no-files-found: error
+        path: |
+          ${{ steps.paths.outputs.work_dir }}/report*.md
+          ${{ steps.paths.outputs.work_dir }}/summary-*.json
+          ${{ steps.paths.outputs.work_dir }}/selection.json
+          ${{ steps.paths.outputs.work_dir }}/performance.json
+          ${{ steps.paths.outputs.work_dir }}/performance/**/performance.jsonl
+
+    - name: Update pull request report
+      continue-on-error: true
+      if: always() && steps.evidence.outputs.artifact-url != ''
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
       env:
         ACTION_PATH: ${{ github.action_path }}
         REPORT_PATH: ${{ steps.bench.outputs.report_path }}
+        EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
       with:
         script: |
           const path = require("path");
@@ -340,6 +357,7 @@ runs:
             github,
             context,
             reportPath: process.env.REPORT_PATH,
+            evidenceUrl: process.env.EVIDENCE_URL,
             primaryMarker: "<!-- rust-pr-bench -->",
             markers: ["<!-- rust-pr-bench -->", "<!-- gungraun-bench -->", "<!-- iai-callgrind-bench -->", "<!-- criterion-bench -->"],
             deleteExtras: true,

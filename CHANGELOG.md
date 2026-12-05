@@ -7,6 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Show benchmark verdicts, missing measurements, and workflow timings in compact
+  PR comments. The complete evidence archive retains the detailed reports, metric
+  breakdowns, cache observations, and compilation times.
+- Publish each comparison and its effective threshold in the backend summaries.
+  Final workflow publishers can reuse the comment renderer across benchmark lanes.
+
 ## [1.4.1] - 2026-10-31
 
 ### Added

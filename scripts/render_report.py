@@ -342,6 +342,7 @@ def render_markdown(
     has_regressions = False
     has_unaccepted_regressions = False
     summary_rows: list[str] = []
+    comparisons: list[dict[str, Any]] = []
     feature_sections: list[str] = []
     total_improved = 0
     total_regressions = 0
@@ -406,6 +407,12 @@ def render_markdown(
                     status, _ = classify(entry["delta_pct"], threshold)
                     if accepted_override(entry, threshold, backend, override_config) is not None:
                         status = "🟠 accepted regression"
+                comparison = {key: entry[key] for key in ("benchmark_name", "feature_name")}
+                for key in ("base_total", "head_total", "delta_pct"):
+                    value = float(entry[key])
+                    comparison[key] = value if math.isfinite(value) else None
+                comparison["status"] = status
+                comparisons.append(comparison)
                 section_lines.append(
                     "| {bench} | {base} | {head} | {delta} | {status} |".format(
                         bench=entry["benchmark_name"],
@@ -747,6 +754,8 @@ def render_markdown(
     ).rstrip() + "\n"
 
     summary_payload = {
+        "threshold_pct": threshold,
+        "comparisons": comparisons,
         "has_regressions": has_regressions,
         "has_unaccepted_regressions": has_unaccepted_regressions,
         "accepted_regressions": total_accepted_regressions,
