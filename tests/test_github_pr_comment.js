@@ -68,6 +68,25 @@ function makeContext() {
   };
 }
 
+test("a confirmed empty matrix publishes the compact verdict and uploaded evidence", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "bench-empty-"));
+  try {
+    fs.writeFileSync(path.join(directory, "selection.json"), '{"cases":[]}');
+    const github = makeGithub([]);
+    await helper.upsertReport({
+      github, context: {...makeContext(), serverUrl: "https://github.com", runId: 42},
+      reportPath: path.join(directory, "report.md"), evidenceUrl: "https://example.com/artifact",
+      primaryMarker: "<!-- rust-pr-bench -->", markers: ["<!-- rust-pr-bench -->"], deleteExtras: true,
+    });
+    const [comment] = github.state.creates;
+    assert.match(comment.body, /## Performance · No benchmarks selected/);
+    assert.match(comment.body, /\[Complete evidence\]\(https:\/\/example\.com\/artifact\)/);
+    assert.doesNotMatch(comment.body, /\| Benchmark/);
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+});
+
 test("loadHistory extracts embedded history payload", async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-history-"));
   const historyPath = path.join(tempDir, "history.json");

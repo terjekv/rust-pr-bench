@@ -177,8 +177,8 @@ def expand_cases(
     run(command)
     payload = json.loads(matrix_path.read_text(encoding="utf-8"))
     cases = payload.get("include")
-    if not isinstance(cases, list) or not cases:
-        raise ValueError("benchmark expansion produced no cases")
+    if not isinstance(cases, list):
+        raise ValueError("benchmark expansion did not produce a case list")
     return cases
 
 

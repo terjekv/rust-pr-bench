@@ -329,6 +329,9 @@ class RenderReportTests(unittest.TestCase):
         self.assertFalse(summary["has_unaccepted_regressions"])
         self.assertEqual(summary["accepted_regressions"], 1)
         self.assertEqual(summary["latest"]["summary"]["accepted_regressions"], 1)
+        self.assertEqual(summary["threshold_pct"], 3.0)
+        self.assertEqual(next(row["status"] for row in summary["comparisons"]
+                              if row["benchmark_name"] == "fast_path"), "🟠 accepted regression")
         self.assertIn("🟠 accepted regression", markdown)
         self.assertIn("### Accepted Regressions", markdown)
         self.assertIn("Constant-time security fix", markdown)

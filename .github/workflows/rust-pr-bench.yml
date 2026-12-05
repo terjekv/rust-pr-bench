@@ -231,6 +231,7 @@ jobs:
     runs-on: ${{ inputs.runs_on }}
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      has_cases: ${{ steps.matrix.outputs.has_cases }}
       build_matrix: ${{ steps.matrix.outputs.build_matrix }}
       artifact_prefix: ${{ steps.artifact_prefix.outputs.value }}
       binary_artifact_prefix: ${{ steps.artifact_prefix.outputs.binary_value }}
@@ -303,8 +304,11 @@ jobs:
             --build-output build-matrix.json \
             --selection-output selection.json
 
-          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
-          echo "build_matrix=$(cat build-matrix.json)" >> "$GITHUB_OUTPUT"
+          {
+            echo "has_cases=$(python3 -c 'import json; print(str(bool(json.load(open("selection.json"))["cases"])).lower())')"
+            echo "matrix=$(cat matrix.json)"
+            echo "build_matrix=$(cat build-matrix.json)"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build artifact prefix
         id: artifact_prefix
@@ -431,7 +435,7 @@ jobs:
     runs-on: ${{ inputs.runs_on }}
     if: >-
       always() &&
-      needs.prepare-matrix.result == 'success' && !inputs.compile_only
+      needs.prepare-matrix.result == 'success' && !inputs.compile_only && needs.prepare-matrix.outputs.has_cases == 'true'
     needs:
       - prepare-matrix
       - precompile
@@ -568,6 +572,8 @@ jobs:
       - prepare-matrix
       - benchmark
       - precompile
+    env:
+      SELECTION_PATH: artifacts/${{ needs.prepare-matrix.outputs.artifact_prefix }}-selection/selection.json
     outputs:
       has_regressions: ${{ steps.render_overall.outputs.has_regressions }}
       has_unaccepted_regressions: ${{ steps.render_overall.outputs.has_unaccepted_regressions }}
@@ -850,6 +856,7 @@ jobs:
           echo "value=bench-report-${{ needs.prepare-matrix.outputs.normalized_backend }}-${{ github.run_id }}-${{ github.run_attempt }}-$(date +%s%N)" >> "$GITHUB_OUTPUT"
 
       - name: Upload report artifact
+        id: evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.report_artifact_name.outputs.value }}
@@ -858,6 +865,7 @@ jobs:
             summary-*.json
             regression-overrides.json
             artifacts/**/performance.jsonl
+            artifacts/**/selection.json
 
       - name: Upsert Gungraun PR comment
         continue-on-error: true
@@ -870,6 +878,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           REPORT_PATH: report-gungraun.md
+          EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
           PRIMARY_MARKER: "<!-- gungraun-bench -->"
           MARKERS_JSON: '["<!-- gungraun-bench -->"]'
         with:
@@ -879,6 +888,8 @@ jobs:
               github,
               context,
               reportPath: process.env.REPORT_PATH,
+              evidenceUrl: process.env.EVIDENCE_URL,
+              selectionPath: process.env.SELECTION_PATH,
               primaryMarker: process.env.PRIMARY_MARKER,
               markers: JSON.parse(process.env.MARKERS_JSON),
               deleteExtras: false,
@@ -895,6 +906,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           REPORT_PATH: report-criterion.md
+          EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
           PRIMARY_MARKER: "<!-- criterion-bench -->"
           MARKERS_JSON: '["<!-- criterion-bench -->"]'
         with:
@@ -904,6 +916,8 @@ jobs:
               github,
               context,
               reportPath: process.env.REPORT_PATH,
+              evidenceUrl: process.env.EVIDENCE_URL,
+              selectionPath: process.env.SELECTION_PATH,
               primaryMarker: process.env.PRIMARY_MARKER,
               markers: JSON.parse(process.env.MARKERS_JSON),
               deleteExtras: false,
@@ -919,6 +933,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           REPORT_PATH: report.md
+          EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
           PRIMARY_MARKER: "<!-- rust-pr-bench -->"
           MARKERS_JSON: '["<!-- rust-pr-bench -->","<!-- gungraun-bench -->","<!-- criterion-bench -->"]'
         with:
@@ -928,6 +943,8 @@ jobs:
               github,
               context,
               reportPath: process.env.REPORT_PATH,
+              evidenceUrl: process.env.EVIDENCE_URL,
+              selectionPath: process.env.SELECTION_PATH,
               primaryMarker: process.env.PRIMARY_MARKER,
               markers: JSON.parse(process.env.MARKERS_JSON),
               deleteExtras: true,

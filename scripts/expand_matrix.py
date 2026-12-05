@@ -624,7 +624,7 @@ def main() -> int:
         else:
             benchmarks = discover_benchmarks(repo_path, args.working_directory, backend_selection)
 
-    if not benchmarks:
+    if not benchmarks and (args.auto_discover or benchmarks_raw):
         print(
             f"No benchmarks configured for backend '{backend_selection}'. "
             "Provide benchmarks_json or enable auto_discover with benches/*.rs",
@@ -651,6 +651,8 @@ def main() -> int:
     if args.catalog_output:
         pathlib.Path(args.catalog_output).write_text(json.dumps(catalog_matrix), encoding="utf-8")
     if args.selection_output:
+        selection["cases"] = [{key: case[key] for key in ("backend", "benchmark_name", "feature_name")}
+                              for case in matrix["include"]]
         pathlib.Path(args.selection_output).write_text(json.dumps(selection, indent=2), encoding="utf-8")
     head_only = os.environ.get("RUST_PR_BENCH_COMPILE_ONLY", "false") == "true"
     if head_only and any(not case["precompile"] for case in matrix["include"]):
