@@ -2,27 +2,26 @@ const fs = require("fs");
 const path = require("node:path");
 const {execFileSync} = require("node:child_process");
 
-async function listIssueComments(github, context, issueNumber) {
-  return github.paginate(github.rest.issues.listComments, {
+async function listReportComments(github, context, issueNumber, markers) {
+  const comments = await github.paginate(github.rest.issues.listComments, {
     owner: context.repo.owner,
     repo: context.repo.repo,
     issue_number: issueNumber,
+    per_page: 100,
   });
+  // Only manage reports published by the workflow's GITHUB_TOKEN.
+  return comments.filter((comment) =>
+    comment?.user?.login === "github-actions[bot]" &&
+    comment.user.type === "Bot" &&
+    typeof comment.body === "string" &&
+    markers.includes(comment.body.split(/\r?\n/, 1)[0])
+  );
 }
 
 function logInfo(core, message) {
   if (core && typeof core.info === "function") {
     core.info(message);
   }
-}
-
-function findFirstMatchingComment(comments, markers) {
-  return comments.find((comment) => {
-    if (!comment || !comment.body) {
-      return false;
-    }
-    return markers.some((marker) => comment.body.includes(marker));
-  });
 }
 
 function normalizeHistoryPayload(payload, canonicalBackend) {
@@ -65,13 +64,7 @@ async function loadHistory({
     return;
   }
 
-  const comments = await listIssueComments(github, context, issueNumber);
-  const matchingComments = comments.filter(
-    (comment) =>
-      comment &&
-      comment.body &&
-      markers.some((marker) => comment.body.includes(marker)),
-  );
+  const matchingComments = await listReportComments(github, context, issueNumber, markers);
   const keys = historyKeys || (historyKey ? [historyKey] : []);
   for (const key of keys) {
     const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -187,13 +180,7 @@ async function upsertReport({
     report = fs.readFileSync(reportPath, "utf8");
   }
   const body = `${primaryMarker}\n${report}`;
-  const comments = await listIssueComments(github, context, issueNumber);
-  const matching = comments.filter(
-    (comment) =>
-      comment &&
-      comment.body &&
-      markers.some((marker) => comment.body.includes(marker))
-  );
+  const matching = await listReportComments(github, context, issueNumber, markers);
 
   if (matching.length > 0) {
     const [first, ...rest] = matching;
@@ -225,7 +212,6 @@ async function upsertReport({
 }
 
 module.exports = {
-  findFirstMatchingComment,
   loadHistory,
   loadPullRequestMetadata,
   normalizeHistoryPayload,

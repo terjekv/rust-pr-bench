@@ -7,6 +7,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-26
+
+### Security
+
+- Update the bundled cache transport to fast-xml-parser 5.12.2, semver 7.8.6 and
+  Undici 6.29.2. Restrict cache requests to literal directory paths.
+- Limit pull request write access to the reusable workflow's report job, disable
+  credential persistence on checkout, and pass matrix inputs through environment variables.
+- Only read history from and manage reports published by the GitHub Actions bot.
+- Update the sample lockfile to serde_json 1.0.157.
+
+### Fixed
+
+- Compare matching Callgrind cases when the base and head Cargo targets have different names.
+- Isolate measurement directories from the checkout and ignore stale measurements.
+- Support the exact IAI-Callgrind 0.16.2 runner alongside 0.16.1.
+
+### Changed
+
+- Refresh pinned GitHub Actions and the cache bundler. Use Python 3.15 in the
+  composite action and CI, and Node.js 26 for the CI build.
+- Test with Gungraun 0.20.2 and PostgreSQL 19.0.
+
 ## [1.5.0] - 2026-12-05
 
 ### Added

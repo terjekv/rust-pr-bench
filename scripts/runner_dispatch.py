@@ -43,11 +43,13 @@ def validate_version(package: str, version: str) -> str:
 
     core = tuple(int(match.group(index)) for index in range(1, 4))
     prerelease = match.group(4)
-    if package == "iai-callgrind" and (core != (0, 16, 1) or prerelease):
+    if package == "iai-callgrind" and (
+        core not in {(0, 16, 1), (0, 16, 2)} or prerelease
+    ):
         raise DispatchError(
-            "iai-callgrind: Rust PR Bench supports the legacy library version "
-            f"0.16.1, but the benchmark requested {version}; pin iai-callgrind to "
-            "0.16.1 or migrate the benchmark to gungraun >= 0.17.0"
+            "iai-callgrind: Rust PR Bench supports legacy versions 0.16.1 and "
+            f"0.16.2, but the benchmark requested {version}; use a supported "
+            "version or migrate the benchmark to gungraun >= 0.17.0"
         )
     if package == "gungraun" and (
         core < (0, 17, 0) or (core == (0, 17, 0) and prerelease)

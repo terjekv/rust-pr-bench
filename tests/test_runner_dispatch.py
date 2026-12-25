@@ -105,7 +105,9 @@ class RunnerDispatchTests(unittest.TestCase):
             env = self.make_environment(root)
             cases = [
                 ("iai-callgrind", "0.16.1", "iai-callgrind-runner"),
+                ("iai-callgrind", "0.16.2", "iai-callgrind-runner"),
                 ("gungraun", "0.19.4", "gungraun-runner"),
+                ("gungraun", "0.20.2", "gungraun-runner"),
             ]
             for package, version, runner in cases:
                 with self.subTest(package=package):
@@ -172,7 +174,7 @@ class RunnerDispatchTests(unittest.TestCase):
             new = self.dispatch(root, "gungraun", "0.16.1", env)
 
             self.assertNotEqual(old.returncode, 0)
-            self.assertIn("supports the legacy library version 0.16.1", old.stderr)
+            self.assertIn("supports legacy versions 0.16.1 and 0.16.2", old.stderr)
             self.assertNotEqual(new.returncode, 0)
             self.assertIn("beginning at 0.17.0", new.stderr)
             self.assertFalse((root / "installers.log").exists())

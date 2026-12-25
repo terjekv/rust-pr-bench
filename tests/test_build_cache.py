@@ -12,6 +12,14 @@ cache = load_script_module("build_cache", "scripts/build_cache.py")
 
 
 class BuildCacheTests(unittest.TestCase):
+    def test_cache_paths_are_literal_directories(self):
+        for path in ("target/*", "dir[1]", "a?b", "target\nextra", "dir\\file"):
+            with self.subTest(path=path), mock.patch.object(cache.subprocess, "run") as run:
+                entry = cache.Cache("build", [pathlib.Path(path)], "compiler", "deps")
+                for operation in ("save", "restore"):
+                    self.assertEqual(entry.operation(operation)["status"], "unsupported-path")
+                run.assert_not_called()
+
     def test_source_changes_reuse_dependencies_but_flags_and_lockfiles_partition(self):
         with tempfile.TemporaryDirectory() as temporary:
             repo = pathlib.Path(temporary)
