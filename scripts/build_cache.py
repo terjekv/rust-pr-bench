@@ -163,6 +163,10 @@ class Cache:
     def operation(self, operation: str) -> dict[str, Any]:
         started = time.monotonic()
         try:
+            # The cache toolkit parses newline-separated glob patterns. We only
+            # cache literal directories and must never broaden the supplied paths.
+            if any(re.search(r"[\r\n*?\[\]\\]", str(path)) for path in self.paths):
+                return {"status": "unsupported-path"}
             with tempfile.TemporaryDirectory(
                 prefix="rust-pr-bench-cache-"
             ) as temporary:

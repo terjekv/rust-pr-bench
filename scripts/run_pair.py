@@ -8,8 +8,8 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
-from build_cache import append_record
 from typing import Any
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
@@ -17,6 +17,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from backend_names import GUNGRAUN_BACKEND, normalize_backend  # noqa: E402
+from build_cache import append_record  # noqa: E402
 from precompiled_runtime import command_for  # noqa: E402
 
 
@@ -60,12 +61,37 @@ def normalize_callgrind_metric_name(path: pathlib.Path) -> str:
     # callgrind filenames can include run-specific numeric suffixes (for example PID).
     # Strip trailing ".<digits>" and normalize the renamed output directory so an
     # iai-callgrind base can be paired with a Gungraun head.
-    parts = [
-        GUNGRAUN_BACKEND if part in {"iai", "gungraun"} else part
-        for part in path.parts
-    ]
-    normalized = re.sub(r"\.\d+$", "", pathlib.PurePosixPath(*parts).as_posix())
-    return normalized
+    if path.parts[0] == "iai":
+        path = pathlib.Path(GUNGRAUN_BACKEND, *path.parts[1:])
+    return re.sub(r"\.\d+$", "", path.as_posix())
+
+
+def cargo_bench_target(command: str) -> str | None:
+    """Return the Rust module name for a single Cargo bench target."""
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return None
+    if "--" in parts:
+        parts = parts[:parts.index("--")]
+    if parts[:2] != ["cargo", "bench"] or parts.count("--bench") != 1:
+        return None
+    index = parts.index("--bench") + 1
+    return parts[index].replace("-", "_") if index < len(parts) else None
+
+
+def align_callgrind_targets(
+    metrics: list[dict[str, Any]], base_command: str, head_command: str
+) -> None:
+    """Match an explicitly renamed target while preserving group and case identities."""
+    base = cargo_bench_target(base_command)
+    head = cargo_bench_target(head_command)
+    if not base or not head or base == head:
+        return
+    prefix = f"{GUNGRAUN_BACKEND}/{base}/"
+    for item in metrics:
+        if item["metric"].startswith(prefix):
+            item["metric"] = f"{GUNGRAUN_BACKEND}/{head}/" + item["metric"][len(prefix):]
 
 
 def scan_criterion_estimate_files(target_dir: pathlib.Path) -> list[pathlib.Path]:
@@ -133,23 +159,19 @@ def parse_criterion_estimate(path: pathlib.Path, statistic: str) -> dict[str, fl
 
 
 def select_recent_files(
-    files: list[pathlib.Path], start_ns: int, before_paths: set[str], fallback_limit: int
+    files: list[pathlib.Path], start_ns: int, before_paths: set[str]
 ) -> list[pathlib.Path]:
-    selected: list[pathlib.Path] = []
-    for path in files:
-        stat = path.stat()
-        if str(path) not in before_paths or stat.st_mtime_ns >= start_ns:
-            selected.append(path)
-    if not selected:
-        selected = sorted(files, key=lambda p: p.stat().st_mtime_ns, reverse=True)[:fallback_limit]
-    return selected
+    return [
+        path for path in files
+        if str(path) not in before_paths or path.stat().st_mtime_ns >= start_ns
+    ]
 
 
 def collect_callgrind_metrics(
     target_dir: pathlib.Path, start_ns: int, before_paths: set[str]
 ) -> dict[str, Any]:
     files = scan_callgrind_files(target_dir)
-    selected = select_recent_files(files, start_ns, before_paths, fallback_limit=20)
+    selected = select_recent_files(files, start_ns, before_paths)
 
     metrics: list[dict[str, Any]] = []
     for path in sorted(selected):
@@ -174,7 +196,7 @@ def collect_criterion_metrics(
     target_dir: pathlib.Path, start_ns: int, before_paths: set[str], statistic: str
 ) -> dict[str, Any]:
     files = scan_criterion_estimate_files(target_dir)
-    selected = select_recent_files(files, start_ns, before_paths, fallback_limit=200)
+    selected = select_recent_files(files, start_ns, before_paths)
 
     metrics: list[dict[str, Any]] = []
     for path in sorted(selected):
@@ -729,29 +751,22 @@ def main() -> int:
         raise FileNotFoundError(f"working directory does not exist: {workdir}")
 
     case_slug = f"{args.benchmark_name}-{args.feature_name}".replace(" ", "-")
-    head_target = repo_path / ".bench-target" / backend / case_slug / "head"
-    base_target = repo_path / ".bench-target" / backend / case_slug / "base"
-    head_target.mkdir(parents=True, exist_ok=True)
-    base_target.mkdir(parents=True, exist_ok=True)
-
-    head_command = args.head_command or args.command
-    base_command = args.base_command or args.command
     output_path = pathlib.Path(args.output).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    try:
-        git_checkout(repo_path, args.head_sha)
-        if args.head_precompiled:
-            head_command = command_for(
-                pathlib.Path(args.head_precompiled), args.head_run_args, head_command, workdir=workdir
-            )
-        head = run_execution(
-            head_command,
+    def measure(
+        side: str, revision: str, target: pathlib.Path, command: str, precompiled: str, run_args: str
+    ) -> tuple[dict[str, Any], str]:
+        git_checkout(repo_path, revision)
+        if precompiled:
+            command = command_for(pathlib.Path(precompiled), run_args, command, workdir=workdir)
+        result = run_execution(
+            command,
             workdir,
-            head_target,
+            target,
             backend,
             args.criterion_statistic,
-            side="head",
+            side=side,
             case_slug=case_slug,
             repository=repo_path,
             log_dir=output_path.parent,
@@ -760,30 +775,25 @@ def main() -> int:
             teardown_command=args.teardown_command,
             readiness_timeout_seconds=args.readiness_timeout_seconds,
         )
+        return result, command
 
-        git_checkout(repo_path, args.base_sha)
-        if args.base_precompiled:
-            base_command = command_for(
-                pathlib.Path(args.base_precompiled), args.base_run_args, base_command, workdir=workdir
+    # Labels are display text. Keep measurements separate from the checked-out files.
+    head_cargo = args.head_command or args.command
+    base_cargo = args.base_command or args.command
+    with tempfile.TemporaryDirectory(dir=output_path.parent) as temporary:
+        root = pathlib.Path(temporary)
+        try:
+            head, head_command = measure(
+                "head", args.head_sha, root / "head", head_cargo, args.head_precompiled, args.head_run_args
             )
-        base = run_execution(
-            base_command,
-            workdir,
-            base_target,
-            backend,
-            args.criterion_statistic,
-            side="base",
-            case_slug=case_slug,
-            repository=repo_path,
-            log_dir=output_path.parent,
-            setup_command=args.setup_command,
-            readiness_command=args.readiness_command,
-            teardown_command=args.teardown_command,
-            readiness_timeout_seconds=args.readiness_timeout_seconds,
-        )
-    finally:
-        git_checkout(repo_path, args.head_sha)
+            base, base_command = measure(
+                "base", args.base_sha, root / "base", base_cargo, args.base_precompiled, args.base_run_args
+            )
+        finally:
+            git_checkout(repo_path, args.head_sha)
 
+    if backend == GUNGRAUN_BACKEND and base_cargo != head_cargo:
+        align_callgrind_targets(base["metrics"], base_cargo, head_cargo)
     base_observed_total = base.get("total", 0)
     head_observed_total = head.get("total", 0)
     comparable_metric_count = 0

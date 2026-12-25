@@ -10,10 +10,10 @@ This repository is the successor to
 [`terjekv/github-action-iai-callgrind`](https://github.com/terjekv/github-action-iai-callgrind).
 The original repository remains available for existing `v1`–`v3` reusable-workflow consumers.
 
-[v1.5.0](https://github.com/terjekv/rust-pr-bench/releases/tag/v1.5.0) (2026-12-05)
-adds compact benchmark verdicts to PR comments. Reviewers can see total runner time
-and the slowest job at a glance, then open the complete evidence for cache activity,
-compilation times, and individual measurements.
+[v1.5.1](https://github.com/terjekv/rust-pr-bench/releases/tag/v1.5.1) (2026-12-26)
+updates the bundled cache dependencies, restricts workflow permissions, and fixes
+comparisons across renamed Callgrind benchmark targets. If you pin an exact version,
+update both the action and the reusable workflow to pick up the security fixes.
 
 ## Choose an interface
 
@@ -30,6 +30,12 @@ Input syntax differs between the interfaces:
   `"3"`.
 - Reusable-workflow inputs use the types declared by `workflow_call`. Write booleans and numbers
   without quotes, such as `true` and `3`.
+
+Both interfaces compile and run code from the selected revisions, including Cargo build scripts.
+Use `pull_request` for PR benchmarks, keep secrets out of the job, and use a fresh runner for
+untrusted changes. Keep command inputs and helper repository overrides under maintainer control.
+The [GitHub Actions security guide](https://docs.github.com/en/actions/reference/security/secure-use)
+explains how to limit token access.
 
 ## Root action
 
@@ -54,6 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Compare benchmarks
@@ -111,7 +118,7 @@ jobs:
 - Manages per-execution setup, readiness, and guaranteed teardown for service-backed benchmarks.
 - Supports benchmarks moved between workspace members.
 - Selects the exact Gungraun runner required by each benchmark executable.
-- Can execute an `iai-callgrind 0.16.1` benchmark from an older base revision during migration.
+- Can run legacy `iai-callgrind` benchmarks using version 0.16.1 or 0.16.2 during migration.
 - Publishes Markdown summaries and sticky PR comments with bounded history.
 - Exposes raw and unaccepted regression signals separately.
 - Supports label-approved, auditable exceptions for intentional regressions.
@@ -131,6 +138,10 @@ reusable-workflow booleans and numbers use their native YAML types.
 | --- | --- | --- |
 | `backend` | `gungraun` | `gungraun`, `criterion`, or `all` |
 | `benchmarks_json` | `[]` | Explicit benchmark specifications |
+| `benchmark_config_json` | `{}` | Versioned target metadata and execution profiles |
+| `select_tags_json` | `[]` | Include targets with any selected tag |
+| `select_targets_json` | `[]` | Include explicit `backend:manifest:target` IDs alongside tag matches |
+| `profile` | empty | Execution profile defined in `benchmark_config_json` |
 | `auto_discover` | `true` | Discover `benches/*.rs` when no explicit specifications are supplied |
 | `auto_detect_moved_benchmarks` | `false` | Pair uniquely moved workspace benchmarks across revisions |
 | `feature_sets_json` | default feature set | Feature combinations to test |
@@ -139,6 +150,8 @@ reusable-workflow booleans and numbers use their native YAML types.
 | `cargo_args` | empty | Extra Cargo arguments |
 | `cache` | `true` | Enable persistent Cargo and runner caches |
 | `cache_save` | `true` | Allow elected writers to save; false restores only |
+| `cache_save_build` | `true` | Allow saving Cargo build caches when `cache_save` is enabled |
+| `cache_save_executables` | `true` | Allow saving executable bundles when `cache_save` is enabled |
 | `cache_namespace` | `default` | Namespace for compatible CI/benchmark caches |
 | `cache_binaries` | `false` | Reuse exact executables across runs for reproducible builds |
 | `binary_cache_key` | empty | Version external build inputs and custom environment |
@@ -161,7 +174,9 @@ reusable-workflow booleans and numbers use their native YAML types.
 
 The reusable workflow resolves its helper scripts from the exact called-workflow commit. It also
 exposes `action_repository` and `action_ref` overrides for testing a fork or pull-request revision
-of the workflow implementation.
+of the workflow implementation. These overrides also select the report code. Only the report
+job requests pull request write access. All reusable workflow checkouts disable credential
+persistence, so builds that need private dependencies must arrange access separately.
 
 ## Build caching
 
@@ -184,11 +199,11 @@ management in the benchmark binary:
 ```yaml
 setup_command: |
   NAME="bench-postgres-${RUST_PR_BENCH_EXECUTION_ID}"
-  docker run --detach --name "$NAME" --publish-all \
-    --env POSTGRES_PASSWORD=bench \
-    postgres:18.6-alpine3.24@sha256:6c538e7206ea40ff740ef27883529390a690b6ead6ba96b44c67a9f7c638e8fd
-  PORT="$(docker port "$NAME" 5432/tcp | sed 's/.*://')"
   printf 'PG_CONTAINER=%s\n' "$NAME" >> "$RUST_PR_BENCH_ENV_FILE"
+  docker run --detach --name "$NAME" --publish 127.0.0.1::5432 \
+    --env POSTGRES_PASSWORD=bench \
+    postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+  PORT="$(docker port "$NAME" 5432/tcp | sed 's/.*://')"
   printf 'DATABASE_URL=postgres://postgres:bench@127.0.0.1:%s/postgres\n' "$PORT" \
     >> "$RUST_PR_BENCH_ENV_FILE"
 readiness_command: |
@@ -268,6 +283,7 @@ The root action additionally exposes:
 - `had_errors`: at least one benchmark command failed.
 - `report_path`: absolute path to the generated Markdown report for later workflow steps.
 - `performance_path`: JSON file with cache outcomes, keys and build observations.
+- `selection_path`: JSON file with selected cases, skipped targets, tags, and profile.
 
 ## Benchmark configuration
 
@@ -453,7 +469,7 @@ Run the local tests with:
 ```bash
 actionlint
 python3 -m unittest discover -s tests -v
-node --test tests/test_github_pr_comment.js
+npm test
 cargo clippy --manifest-path examples/sample-rust-app/Cargo.toml \
   --all-targets --all-features -- -D warnings
 ```

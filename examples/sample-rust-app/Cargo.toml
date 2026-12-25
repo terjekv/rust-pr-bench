@@ -10,8 +10,8 @@ alt-impl = []
 [dependencies]
 
 [dev-dependencies]
-iai-callgrind = "0.16.1"
-gungraun = "0.20.0"
+iai-callgrind = "0.16.2"
+gungraun = "0.20.2"
 criterion = "0.8.2"
 
 [[bench]]

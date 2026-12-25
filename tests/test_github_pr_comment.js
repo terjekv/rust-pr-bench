@@ -13,7 +13,10 @@ function makeGithub(
   lastEditedAt = null,
 ) {
   const state = {
-    comments,
+    comments: comments.map(comment => ({
+      user: {login: "github-actions[bot]", type: "Bot"},
+      ...comment,
+    })),
     pullRequest,
     timeline,
     lastEditedAt,
@@ -250,6 +253,29 @@ test("loadPullRequestMetadata is a no-op outside pull request context", async ()
 
   assert.equal(fs.existsSync(metadataPath), false);
   assert.equal(github.state.pullRequests.length, 0);
+});
+
+test("only Actions reports with a leading marker are read, updated or deleted", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "bench-comments-"));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const reportPath = path.join(directory, "report.md");
+  const historyPath = path.join(directory, "history.json");
+  fs.writeFileSync(reportPath, "# report\n");
+  const marker = "<!-- criterion-bench -->";
+  const body = marker + '\n<!-- criterion-history: {"history":[{"commit":"unrelated"}]} -->';
+  const github = makeGithub([
+    {id: 1, user: {login: "reader", type: "User"}, body},
+    {id: 2, user: {login: "another[bot]", type: "Bot"}, body},
+    {id: 3, body: "Quoted report\n" + body},
+    {id: 4, body: marker + "\r\nold"},
+    {id: 5, user: null, body},
+  ]);
+  const options = {github, context: makeContext(), markers: [marker]};
+  await helper.loadHistory({...options, historyPath, historyKey: "criterion-history"});
+  assert.equal(fs.existsSync(historyPath), false);
+  await helper.upsertReport({...options, reportPath, primaryMarker: marker, deleteExtras: true});
+  assert.deepEqual(github.state.updates.map(update => update.comment_id), [4]);
+  assert.deepEqual(github.state.deletes, []);
 });
 
 test("upsertReport updates an existing matching comment", async () => {

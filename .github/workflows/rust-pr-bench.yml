@@ -208,7 +208,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 env:
   RUST_PR_BENCH_CANONICAL_BACKEND: gungraun
@@ -248,6 +247,7 @@ jobs:
       - name: Checkout benchmark action repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           repository: ${{ inputs.action_repository != '' && inputs.action_repository || job.workflow_repository }}
           ref: ${{ inputs.action_ref != '' && inputs.action_ref || job.workflow_sha }}
           path: action-src
@@ -263,43 +263,53 @@ jobs:
       - name: Checkout caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
           path: repo
 
-      - name: Resolve base SHA
+      - name: Resolve benchmark revisions
         id: refs
+        env:
+          BASE_REF: ${{ inputs.base_sha || github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          BASE_SHA='${{ inputs.base_sha }}'
-          if [ -z "$BASE_SHA" ]; then
-            BASE_SHA='${{ github.event.pull_request.base.sha }}'
+          if [ "$RUST_PR_BENCH_COMPILE_ONLY" = true ]; then
+            BASE_REF="$HEAD_REF"
+          elif [ -z "$BASE_REF" ]; then
+            echo "Unable to resolve base SHA. Pass 'base_sha' input when not running on pull_request." >&2
+            exit 1
           fi
-
-          HEAD_SHA='${{ github.event.pull_request.head.sha }}'
-          if [ -z "$HEAD_SHA" ]; then
-            HEAD_SHA='${{ github.sha }}'
-          fi
-
-          if [ '${{ inputs.compile_only }}' = 'true' ]; then
-            BASE_SHA="$HEAD_SHA"
-          fi
+          BASE_SHA="$(git -C repo rev-parse --verify --end-of-options "${BASE_REF}^{commit}")"
+          HEAD_SHA="$(git -C repo rev-parse --verify --end-of-options "${HEAD_REF}^{commit}")"
+          # Discover benchmarks on the same revision we will measure.
+          git -C repo checkout --detach "$HEAD_SHA"
           echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
           echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Build matrix
         id: matrix
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working_directory }}
+          BENCHMARKS_JSON: ${{ inputs.benchmarks_json }}
+          FEATURE_SETS_JSON: ${{ inputs.feature_sets_json }}
+          CRITERION_CLI_ARGS: ${{ inputs.criterion_cli_args }}
+          CARGO_ARGS: ${{ inputs.cargo_args }}
+          BACKEND: ${{ steps.backend.outputs.value }}
+          HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
+          BASE_SHA: ${{ steps.refs.outputs.base_sha }}
         run: |
           python3 action-src/scripts/expand_matrix.py \
             --repo-path repo \
-            --working-directory "${{ inputs.working_directory }}" \
-            --benchmarks-json '${{ inputs.benchmarks_json }}' \
-            --feature-sets-json '${{ inputs.feature_sets_json }}' \
-            --backend "${{ inputs.backend }}" \
-            --criterion-cli-args="${{ inputs.criterion_cli_args }}" \
+            --working-directory "$WORKING_DIRECTORY" \
+            --benchmarks-json "$BENCHMARKS_JSON" \
+            --feature-sets-json "$FEATURE_SETS_JSON" \
+            --backend "$BACKEND" \
+            --criterion-cli-args="$CRITERION_CLI_ARGS" \
             ${{ inputs.auto_discover && '--auto-discover' || '' }} \
             ${{ inputs.auto_detect_moved_benchmarks && '--auto-detect-moved-benchmarks' || '' }} \
-            --head-sha "${{ steps.refs.outputs.head_sha }}" \
-            --base-sha "${{ steps.refs.outputs.base_sha }}" \
-            --cargo-args "${{ inputs.cargo_args }}" \
+            --head-sha "$HEAD_SHA" \
+            --base-sha "$BASE_SHA" \
+            --cargo-args="$CARGO_ARGS" \
             --output matrix.json \
             --build-output build-matrix.json \
             --selection-output selection.json
@@ -313,40 +323,13 @@ jobs:
       - name: Build artifact prefix
         id: artifact_prefix
         env:
-          SETUP_COMMAND: ${{ inputs.setup_command }}
-          READINESS_COMMAND: ${{ inputs.readiness_command }}
-          TEARDOWN_COMMAND: ${{ inputs.teardown_command }}
+          WORKFLOW_INPUTS: ${{ toJSON(inputs) }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
-          INPUT_FINGERPRINT="$(
-            printf '%s\n' \
-              '${{ inputs.backend }}' \
-              '${{ inputs.working_directory }}' \
-              '${{ inputs.benchmarks_json }}' \
-              '${{ inputs.feature_sets_json }}' \
-              '${{ inputs.auto_discover }}' \
-              '${{ inputs.auto_detect_moved_benchmarks }}' \
-              '${{ inputs.cargo_args }}' \
-              '${{ inputs.cache_namespace }}' \
-              '${{ inputs.cache_binaries }}' \
-              '${{ inputs.compile_only }}' \
-              "$RUST_PR_BENCH_BENCHMARK_CONFIG_JSON" \
-              "$RUST_PR_BENCH_SELECT_TAGS_JSON" \
-              "$RUST_PR_BENCH_SELECT_TARGETS_JSON" \
-              "$RUST_PR_BENCH_PROFILE" \
-              "$SETUP_COMMAND" \
-              "$READINESS_COMMAND" \
-              "$TEARDOWN_COMMAND" \
-              '${{ inputs.readiness_timeout_seconds }}' \
-              '${{ inputs.criterion_cli_args }}' \
-              '${{ inputs.criterion_statistic }}' \
-              '${{ inputs.base_sha }}' \
-              '${{ inputs.toolchain }}' \
-              '${{ inputs.action_repository != '' && inputs.action_repository || job.workflow_repository }}' \
-              '${{ inputs.action_ref != '' && inputs.action_ref || job.workflow_sha }}'
-          )"
-          HASH="$(printf '%s' "$INPUT_FINGERPRINT" | sha256sum | cut -c1-12)"
-          echo "value=bench-result-${HASH}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
-          echo "binary_value=bench-binary-${HASH}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+          HASH="$(printf '%s\0' "$WORKFLOW_INPUTS" "$WORKFLOW_REPOSITORY" "$WORKFLOW_SHA" | sha256sum | cut -c1-12)"
+          echo "value=bench-result-${HASH}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "binary_value=bench-binary-${HASH}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Upload benchmark selection
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -371,6 +354,7 @@ jobs:
         if: matrix.enabled
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           repository: ${{ inputs.action_repository != '' && inputs.action_repository || job.workflow_repository }}
           ref: ${{ inputs.action_ref != '' && inputs.action_ref || job.workflow_sha }}
           path: action-src
@@ -379,12 +363,13 @@ jobs:
         if: matrix.enabled
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
           path: repo
 
       - name: Install Rust
         if: matrix.enabled
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: ${{ inputs.toolchain }}
 
@@ -448,15 +433,10 @@ jobs:
       matrix: ${{ fromJson(needs.prepare-matrix.outputs.matrix) }}
 
     steps:
-      - name: Validate action source inputs
-        if: ${{ inputs.action_repository != '' && inputs.action_ref == '' }}
-        run: |
-          echo "action_ref is required when action_repository is overridden." >&2
-          exit 1
-
       - name: Checkout benchmark action repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           repository: ${{ inputs.action_repository != '' && inputs.action_repository || job.workflow_repository }}
           ref: ${{ inputs.action_ref != '' && inputs.action_ref || job.workflow_sha }}
           path: action-src
@@ -464,38 +444,18 @@ jobs:
       - name: Checkout caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
           path: repo
 
-      - name: Resolve base SHA
-        id: refs
-        run: |
-          BASE_SHA='${{ inputs.base_sha }}'
-          if [ -z "$BASE_SHA" ]; then
-            BASE_SHA='${{ github.event.pull_request.base.sha }}'
-          fi
-
-          if [ -z "$BASE_SHA" ]; then
-            echo "Unable to resolve base SHA. Pass 'base_sha' input when not running on pull_request." >&2
-            exit 1
-          fi
-
-          HEAD_SHA='${{ github.event.pull_request.head.sha }}'
-          if [ -z "$HEAD_SHA" ]; then
-            HEAD_SHA='${{ github.sha }}'
-          fi
-
-          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
-          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: ${{ inputs.toolchain }}
 
       - name: Install cargo-binstall for exact-version runner dispatch
         if: ${{ matrix.backend == 'gungraun' }}
-        uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-binstall
 
@@ -543,8 +503,8 @@ jobs:
           CASE_JSON: ${{ toJson(matrix) }}
           WORKING_DIRECTORY: ${{ inputs.working_directory }}
           CRITERION_STATISTIC: ${{ inputs.criterion_statistic }}
-          HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
-          BASE_SHA: ${{ steps.refs.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.prepare-matrix.outputs.head_sha }}
+          BASE_SHA: ${{ needs.prepare-matrix.outputs.base_sha }}
           SETUP_COMMAND: ${{ inputs.setup_command }}
           READINESS_COMMAND: ${{ inputs.readiness_command }}
           TEARDOWN_COMMAND: ${{ inputs.teardown_command }}
@@ -566,6 +526,9 @@ jobs:
             artifacts/selection.json
 
   report:
+    permissions:
+      contents: read
+      pull-requests: write
     runs-on: ${{ inputs.runs_on }}
     if: always() && needs.prepare-matrix.result == 'success' && !inputs.compile_only
     needs:
@@ -579,15 +542,10 @@ jobs:
       has_unaccepted_regressions: ${{ steps.render_overall.outputs.has_unaccepted_regressions }}
 
     steps:
-      - name: Validate action source inputs
-        if: ${{ inputs.action_repository != '' && inputs.action_ref == '' }}
-        run: |
-          echo "action_ref is required when action_repository is overridden." >&2
-          exit 1
-
       - name: Checkout benchmark action repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           repository: ${{ inputs.action_repository != '' && inputs.action_repository || job.workflow_repository }}
           ref: ${{ inputs.action_ref != '' && inputs.action_ref || job.workflow_sha }}
           path: action-src
@@ -707,10 +665,7 @@ jobs:
         id: report_meta
         run: |
           RUN_AT="$(date -u +"%Y-%m-%d %H:%M UTC")"
-          HEAD_SHA='${{ github.event.pull_request.head.sha }}'
-          if [ -z "$HEAD_SHA" ]; then
-            HEAD_SHA='${{ github.sha }}'
-          fi
+          HEAD_SHA='${{ needs.prepare-matrix.outputs.head_sha }}'
           PR_NUMBER='${{ github.event.pull_request.number }}'
 
           {

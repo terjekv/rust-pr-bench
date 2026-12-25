@@ -31,6 +31,25 @@ def extract_job_block(workflow_text: str, job_name: str) -> str:
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_only_the_report_job_can_write_pull_requests(self):
+        workflow = (REPO_ROOT / ".github/workflows/rust-pr-bench.yml").read_text()
+        self.assertEqual(workflow.count("pull-requests: write"), 1)
+        self.assertIn("pull-requests: write", extract_job_block(workflow, "report"))
+        self.assertEqual(
+            workflow.count("uses: actions/checkout@"),
+            workflow.count("persist-credentials: false"),
+        )
+
+    def test_matrix_string_inputs_are_passed_as_data(self):
+        workflow = (REPO_ROOT / ".github/workflows/rust-pr-bench.yml").read_text()
+        prepare = extract_job_block(workflow, "prepare-matrix")
+        scripts = re.findall(r"^        run: \|\n((?:          .*\n|\n)+)", prepare, re.M)
+        self.assertTrue(scripts)
+        for script in scripts:
+            self.assertNotRegex(script, r"\$\{\{ inputs\.(?!auto_discover |auto_detect_moved_benchmarks )")
+        self.assertIn('WORKFLOW_INPUTS: ${{ toJSON(inputs) }}', prepare)
+        self.assertIn('git -C repo rev-parse --verify --end-of-options', prepare)
+
     def test_sample_workflow_validates_packaged_cache_transport(self) -> None:
         workflow = (REPO_ROOT / ".github/workflows/sample-self-test.yml").read_text()
         paths = workflow.split("    paths:\n", 1)[1].split("\npermissions:", 1)[0]
@@ -232,7 +251,7 @@ class WorkflowContractTests(unittest.TestCase):
         for postgres_job in (action_postgres, workflow_postgres):
             self.assertRegex(
                 postgres_job,
-                r"postgres:18\.6-alpine3\.24@sha256:[0-9a-f]{64}",
+                r"postgres:19\.0-alpine3\.25@sha256:[0-9a-f]{64}",
             )
             self.assertIn("/proc/1/comm", postgres_job)
             self.assertIn("pg_isready", postgres_job)
@@ -256,7 +275,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("  push:\n    branches:\n      - main", ci)
         self.assertIn("  verify:\n    runs-on: ubuntu-latest", ci)
         self.assertIn("docker://rhysd/actionlint@sha256:", ci)
-        self.assertIn('node-version: "24"', ci)
+        self.assertIn('node-version: "26"', ci)
 
     def test_release_workflow_extracts_only_the_version_section(self) -> None:
         release = (REPO_ROOT / ".github/workflows/release.yml").read_text(

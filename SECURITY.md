@@ -2,8 +2,9 @@
 
 ## Supported versions
 
-Before the first stable release, security fixes are applied to the latest commit on `main`.
-After `v1.0.0`, the latest `v1` release line will receive security fixes.
+The latest `v1` release receives security fixes. If you pin a version or commit,
+update the pin to receive fixes in the action, its bundled dependencies, and the
+reusable workflow.
 
 ## Reporting a vulnerability
 

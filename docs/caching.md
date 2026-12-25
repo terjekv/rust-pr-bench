@@ -62,6 +62,7 @@ The warming build can instead be a step in the caller's existing main CI job:
 ```yaml
 - uses: actions/checkout@v7
   with:
+    persist-credentials: false
     fetch-depth: 0
 - uses: terjekv/rust-pr-bench@v1
   with:
@@ -72,8 +73,10 @@ The warming build can instead be a step in the caller's existing main CI job:
     comment_mode: never
 ```
 
-These examples require a release containing the caching inputs; when evaluating
-an unreleased change, pin both interfaces to its commit.
+Cache directories are literal paths. If a directory contains a line break, a
+backslash, or a glob character (`*`, `?`, `[`, `]`), the transport records
+`unsupported-path` and skips the transfer. Use a workspace and Cargo home
+without these characters to enable persistent caching.
 
 ## What makes builds compatible
 

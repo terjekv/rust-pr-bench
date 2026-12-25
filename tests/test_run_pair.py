@@ -9,6 +9,36 @@ run_pair = load_script_module("run_pair", "scripts/run_pair.py")
 
 
 class RunPairTests(unittest.TestCase):
+    def test_no_measurements_cannot_reuse_an_unchanged_estimate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp)
+            estimate = target / "criterion" / "sample" / "new" / "estimates.json"
+            estimate.parent.mkdir(parents=True)
+            estimate.write_text('{"mean":{"point_estimate":42}}')
+            result = run_pair.collect_criterion_metrics(
+                target, estimate.stat().st_mtime_ns + 1, {str(estimate)}, "mean"
+            )
+            self.assertTrue(result["missing"])
+
+    def test_migration_pairs_only_metrics_in_the_mapped_benchmark_target(self) -> None:
+        def metric(root, target, case):
+            path = pathlib.Path(root, target, "benches", case, f"callgrind.{case}.out")
+            return {"metric": run_pair.normalize_callgrind_metric_name(path), "value": 22}
+
+        base = [metric("iai", "old_target", case) for case in ("small", "medium", "removed")]
+        base.append(metric("iai", "other", "added"))
+        head = [metric("gungraun", "new_target", case) for case in ("small", "medium", "added")]
+        run_pair.align_callgrind_targets(
+            base, "cargo bench --bench old-target", "cargo bench --bench new_target -- --bench"
+        )
+        self.assertEqual(run_pair.paired_metric_totals(base, head), (44, 44, 2))
+        self.assertIn("gungraun/other/", base[-1]["metric"])
+
+    def test_custom_commands_do_not_remap_callgrind_targets(self) -> None:
+        base = [{"metric": "gungraun/old/bench/callgrind.out", "value": 1}]
+        run_pair.align_callgrind_targets(base, "custom --bench old", "cargo bench --bench new")
+        self.assertEqual(base[0]["metric"], "gungraun/old/bench/callgrind.out")
+
     def test_callgrind_metric_names_pair_old_and_new_output_roots(self) -> None:
         old = pathlib.Path("iai/sample/bench/callgrind.out.123")
         new = pathlib.Path("gungraun/sample/bench/callgrind.out.987")
